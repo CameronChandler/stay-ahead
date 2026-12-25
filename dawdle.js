@@ -39,14 +39,14 @@ const dur = sec => {
   const s = Math.max(0, Math.floor(sec)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
 };
-const dist = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 1e4 ? 2 : 0)} km`;
+const dist = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${m < 1e4 ? (m / 1000).toFixed(2) : Math.round(m / 1000).toLocaleString()} km`;
 const kmh = v => `${(+v).toFixed(1).replace(/\.0$/, '')} km/h`;
 
 /* ---------- geometry ---------- */
 const RAD = Math.PI / 180;
 function metres(a, b) {
-  const x = (b[1] - a[1]) * RAD * Math.cos((a[0] + b[0]) / 2 * RAD), y = (b[0] - a[0]) * RAD;
-  return Math.hypot(x, y) * 6371000;
+  const h = Math.sin((b[0] - a[0]) * RAD / 2) ** 2 + Math.cos(a[0] * RAD) * Math.cos(b[0] * RAD) * Math.sin((b[1] - a[1]) * RAD / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 /* pts: [[lat,lng]], secs: optional expected seconds for each step between points */
 function makeRoute(pts, secs) {
@@ -122,30 +122,51 @@ async function getJSON(url, ms = 12000) {
 }
 let noPhoton = false;
 async function search(q, deep) {
+  let list;
   try {
     if (noPhoton) throw new Error('skip');
     const near = here ? `&lat=${here.ll[0].toFixed(3)}&lon=${here.ll[1].toFixed(3)}` : '';
-    const j = await getJSON(`https://photon.komoot.io/api/?limit=5&q=${encodeURIComponent(q)}${near}`, 6000);
-    return j.features.map(f => {
+    const j = await getJSON(`https://photon.komoot.io/api/?limit=10&q=${encodeURIComponent(q)}${near}`, 6000);
+    list = j.features.map(f => {
       const p = f.properties, street = [p.housenumber, p.street].filter(Boolean).join(' ');
-      const name = p.name || street || p.city || 'Unnamed place';
-      return {name, sub: [p.name && street, p.district, p.city, p.state, p.country].filter((x, i, a) => x && x !== name && a.indexOf(x) === i).slice(0, 3).join(', '),
+      return {name: p.name || street || p.city || 'Unnamed place', kind: p.osm_value, area: [p.name && street, p.district, p.city, p.state, p.country],
         ll: [f.geometry.coordinates[1], f.geometry.coordinates[0]]};
     });
   } catch (e) {
     noPhoton = true;
     if (!deep) throw e;                                                // the backup, Nominatim, forbids search-as-you-type
     const box = here ? `&viewbox=${here.ll[1] - .4},${here.ll[0] + .3},${here.ll[1] + .4},${here.ll[0] - .3}` : '';
-    const j = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}${box}`);
-    const rank = p => p.name && q.toLowerCase().includes(p.name.toLowerCase()) ? 0 : 1;   // the station before the shops inside it
-    return j.sort((a, b) => rank(a) - rank(b)).map(p => { const [a, ...b] = p.display_name.split(', '); return {name: p.name || a, sub: b.slice(0, 3).join(', '), ll: [+p.lat, +p.lon]}; });
+    const j = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=10&q=${encodeURIComponent(q)}${box}`);
+    list = j.map(p => {
+      const a = p.address || {}, name = p.name || p.display_name.split(', ')[0];
+      return {name, kind: p.type, area: [a.road, a.suburb, a.city || a.town || a.village, a.state, a.country], ll: [+p.lat, +p.lon]};
+    });
   }
+  return tidy(list, q);
+}
+/* nearby places first, then names you actually typed, then stations ahead of the bus stops outside them */
+function tidy(list, q) {
+  const typed = q.toLowerCase(), out = [];
+  for (const h of list) {
+    h.away = here ? metres(here.ll, h.ll) : null;
+    const n = h.name.toLowerCase();
+    h.score = (h.away > 1e5 ? 10 : 0) + (typed.includes(n) || n.includes(typed) ? 0 : 2) + (h.kind === 'bus_stop' ? 1 : 0);
+  }
+  for (const h of list.sort((a, b) => a.score - b.score)) {
+    if (out.some(o => o.name === h.name && metres(o.ll, h.ll) < 250)) continue;
+    const area = h.area.filter((x, i, a) => x && x !== h.name && a.indexOf(x) === i);
+    if (h.away != null && h.away < 1e5) area.pop();                    // the country only matters when it might not be yours
+    out.push({name: h.name, ll: h.ll, sub: [h.away == null ? '' : dist(h.away) + ' away', area.join(', ')].filter(Boolean).join(' · ')});
+  }
+  return out.slice(0, 5);
 }
 async function findRoute(from, to, mode) {
   const m = MODES[mode];
   try {
     const q = {locations: [from, to].map(p => ({lat: p[0], lon: p[1]})), costing: m.costing, units: 'kilometers', directions_type: 'maneuvers'};
-    const leg = (await getJSON('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)))).trip.legs[0];
+    const url = 'https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q));
+    const j = await getJSON(url).catch(e => /HTTP 4(?!29)/.test(e.message) ? Promise.reject(e) : new Promise(r => setTimeout(r, 1200)).then(() => getJSON(url)));   // one more go if it was only busy
+    const leg = j.trip.legs[0];
     const pts = decode(leg.shape, 1e6);
     if (pts.length < 2) pts.push(to);
     let secs = null;
@@ -189,7 +210,12 @@ const halo = L.circle([0, 0], {radius: 1, stroke: false, fillColor: '#1a73e8', f
 const casing = L.polyline([], {color: '#fff', weight: 11, interactive: false}).addTo(map);
 const zones = COLORS.map(c => L.polyline([], {color: c, weight: 7, interactive: false, lineCap: 'butt'}).addTo(map));
 let walls = [];
-map.on('dragstart', () => { auto = false; showView(); });
+let touched = false;
+const byHand = () => { touched = true; if (trip) { auto = false; showView(); } };   // stop re-framing once the map is moved or zoomed by hand
+map.on('dragstart', byHand);
+$('map').addEventListener('wheel', byHand, {passive: true});
+$('map').addEventListener('dblclick', byHand);
+$('map').addEventListener('touchstart', e => { if (e.touches.length > 1) byHand(); }, {passive: true, capture: true});
 map.on('click', e => { if (!trip) setDest({name: 'Dropped pin', sub: '', ll: [e.latlng.lat, e.latlng.lng]}, true); });
 new ResizeObserver(() => { map.invalidateSize(); if (trip) frame(true); }).observe($('mapbox'));
 
@@ -199,7 +225,23 @@ function showView() {
   $('viewicon').setAttribute('href', auto && !whole ? '#i-route' : '#i-locate-fixed');
 }
 $('view').onclick = () => { if (!auto) auto = true; else whole = !whole; showView(); frame(true); };
-$('grab').onclick = () => $('grab').setAttribute('aria-expanded', !$('trip').classList.toggle('peek'));
+/* the panel: tap or swipe the handle, swipe the big card, or use the button on the map */
+function peek(on) {
+  $('sheet').classList.toggle('peek', on); $('sheet').scrollTop = 0;
+  $('grab').setAttribute('aria-expanded', !on);
+  $('growicon').setAttribute('href', on ? '#i-minimize-2' : '#i-maximize-2'); $('grow').setAttribute('aria-label', on ? 'Smaller map' : 'Bigger map');
+}
+const peeking = () => $('sheet').classList.contains('peek');
+$('grow').onclick = () => peek(!peeking());
+let swiped = false;
+for (const el of [$('grab'), $('hero')]) {
+  let y0 = null, h0 = 0;
+  el.addEventListener('pointerdown', e => { if (WIDE.matches) return; y0 = e.clientY; h0 = $('sheet').offsetHeight; swiped = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => { if (y0 == null) return; const dy = e.clientY - y0; if (Math.abs(dy) > 6) swiped = true; if (swiped) $('sheet').style.height = Math.max(90, h0 - dy) + 'px'; });
+  const end = e => { if (y0 == null) return; const dy = e.clientY - y0; y0 = null; $('sheet').style.height = ''; if (e.type === 'pointerup' && Math.abs(dy) > 24) peek(dy > 0); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+$('grab').onclick = () => { if (!swiped) peek(!peeking()); swiped = false; };
 function look(ll, z, opt) {                            // centre a point in the part of the map the panel leaves clear
   map.setView(map.unproject(map.project(ll, z).subtract(WIDE.matches ? [204, 0] : [0, 20]), z), z, opt);
 }
@@ -215,7 +257,7 @@ function frame(jump) {
 }
 
 /* ---------- setup screen ---------- */
-const fail = t => { $('err').textContent = t || ''; $('err').hidden = !t; if (t) $('sheet').scrollTop = 0; };
+const fail = t => { $('err').textContent = t || ''; $('err').hidden = !t; if (t) peek(false); };
 function setDest(d, keepView) {
   S.dest = d; save();
   $('dest').value = d.name; $('hits').hidden = true;
@@ -223,13 +265,13 @@ function setDest(d, keepView) {
   if (!keepView) look(d.ll, 15);
 }
 let deb, seq = 0;
-async function lookup(deep) {
+async function lookup(deep, keepError) {
   const q = $('dest').value.trim(), n = ++seq;
   if (q.length < 3) { $('hits').hidden = true; return; }
   try {
     const list = await search(q, deep);
     if (n !== seq) return;
-    fail();
+    if (!keepError) fail();
     $('hits').replaceChildren(...(list.length ? list.map(h => {
       const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small');
       b.type = 'button'; b.textContent = h.name; s.textContent = h.sub; b.append(s); b.onclick = () => setDest(h); li.append(b); return li;
@@ -298,7 +340,22 @@ const GEO = {enableHighAccuracy: true, maximumAge: 2000, timeout: 20000};
 const whyNoFix = e => FRAMED ? 'This preview can’t see your location. Try the demo walk instead.'
   : e && e.code === 1 ? 'Location is turned off for this page. Allow it in your browser’s site settings, then press Start again.'
   : 'Couldn’t get your location. Move somewhere with a clearer view of the sky and press Start again.';
-const firstFix = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, GEO) : no());
+const askFix = o => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, o) : no());
+const firstFix = () => askFix({...GEO, timeout: 12000}).catch(e => e && e.code !== 1 ? askFix({enableHighAccuracy: false, maximumAge: 60000, timeout: 10000}) : Promise.reject(e));   // indoors, settle for a rougher fix
+function showMe() { if (here && !trip) me.setLatLng(here.ll).addTo(map); }
+let asking = false;
+async function locate() {                              // known early so search can put nearby places first
+  if (FRAMED || here || asking) return;
+  asking = true;
+  try {
+    const p = await firstFix(); if (trip) return;
+    here = {ll: [p.coords.latitude, p.coords.longitude]}; showMe();
+    if (!S.dest && !touched) look(here.ll, 15);
+    if (!S.dest && $('dest').value.trim()) lookup(noPhoton);
+  } catch (e) {} finally { asking = false; }
+}
+$('dest').addEventListener('focus', locate);
+const TOO_FAR = {walk: 1e5, bike: 3e5, drive: 3e6, bus: 1e6};
 async function keepAwake() { try { if (trip && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
 document.addEventListener('visibilitychange', keepAwake);
 
@@ -314,6 +371,8 @@ async function begin(t) {
     go.textContent = 'Finding you…';
     let p; try { p = await firstFix(); } catch (e) { fail(whyNoFix(e)); return; }
     const ll = [p.coords.latitude, p.coords.longitude]; here = {ll};
+    const far = metres(ll, t.dest.ll);
+    if (far > TOO_FAR[t.mode]) { fail(`That ${t.dest.name} is ${dist(far)} away. Pick a nearer one from the list, or tap it on the map.`); S.trip = null; S.dest = null; save(); pin.remove(); showMe(); look(ll, 15); lookup(true, true); return; }
     go.textContent = 'Finding a route…';
     let route; try { route = await findRoute(ll, t.dest.ll, t.mode); }
     catch (e) { fail('Couldn’t get a route there. Check your signal, or pick a point nearer a road, then try again.'); return; }
@@ -328,7 +387,7 @@ function open(t) {
   Object.assign(trip, (({s, off}) => ({s, off}))(snap(trip.route, trip.ll, 0)));
   $('setup').hidden = true; $('trip').hidden = false; $('top').hidden = false; $('hint').hidden = true; $('demobar').hidden = !t.demo;
   $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10× speed, arrive' : 'Arrive'} by ${clock(t.deadline)}`;
-  $('sheet').scrollTop = 0; auto = true; whole = true; showView();
+  $('sheet').scrollTop = 0; auto = true; whole = true; showView(); peek(false);
   pin.setLatLng(t.dest.ll).addTo(map); me.setLatLng(trip.ll).addTo(map); if (!t.demo) halo.addTo(map);
   walls = MODES[t.mode].paces.map((p, i) => L.marker([0, 0], icon(`<div class="wall" style="--c:${COLORS[i]}"><i></i><span><i class="d"></i>${p[0]}</span></div>`, 500 + i)));
   keepAwake(); tick(); frame(true); lastFrame = performance.now();
@@ -338,7 +397,7 @@ function close() {
   if (wake) wake.release().catch(() => {}); wake = null;
   trip = null; walls.forEach(w => w.remove()); walls = []; me.remove(); halo.remove(); casing.setLatLngs([]); zones.forEach(z => z.setLatLngs([]));
 }
-$('change').onclick = () => { S.trip = null; save(); close(); $('trip').hidden = true; $('top').hidden = true; $('setup').hidden = false; $('hint').hidden = FRAMED; showView(); showUntil(); };
+$('change').onclick = () => { S.trip = null; save(); close(); $('trip').hidden = true; $('top').hidden = true; $('setup').hidden = false; $('hint').hidden = FRAMED; peek(false); showView(); showUntil(); showMe(); };
 
 function onFix(p) {
   if (!trip || trip.demo) return;
@@ -481,7 +540,5 @@ if (S.dest) setDest(S.dest);
 $('time').value = S.time || hhmm(new Date(Date.now() + 20 * 60000)); showUntil();
 if (FRAMED) demo();
 else if (S.trip && S.trip.deadline > Date.now() - 10 * 60000) begin(S.trip);   // reopened mid-trip
-else if (navigator.permissions) navigator.permissions.query({name: 'geolocation'}).then(p => {
-  if (p.state === 'granted') firstFix().then(q => { here = {ll: [q.coords.latitude, q.coords.longitude]}; if (!S.dest && !trip) map.setView(here.ll, 14); }).catch(() => {});
-}).catch(() => {});
+else locate();
 }

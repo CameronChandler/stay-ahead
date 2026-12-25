@@ -85,10 +85,10 @@ summary svg{color:var(--soft);transition:rotate .2s}details[open] summary svg{ro
 .foot{display:grid;gap:4px}
 
 /* trip */
-#grab{display:block;width:100%;min-height:26px;padding:0;border-radius:20px 20px 0 0}
-#grab::before{content:"";display:block;width:36px;height:4px;border-radius:2px;background:var(--line);margin:0 auto}
-#trip .pad{padding-top:0}
-#hero{background:var(--b);color:var(--t);border-radius:18px;padding:16px 18px 15px;transition:background .5s,color .5s}
+#grab{display:block;width:100%;min-height:32px;padding:0;border-radius:20px 20px 0 0;touch-action:none}
+#grab::before{content:"";display:block;width:40px;height:5px;border-radius:3px;background:light-dark(#c5cec9,#46504b);margin:0 auto}
+#sheet .pad{padding-top:0}
+#hero{touch-action:none;background:var(--b);color:var(--t);border-radius:18px;padding:16px 18px 15px;transition:background .5s,color .5s}
 #hero h2{font-size:21px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 #hero strong{display:block;font-size:clamp(50px,15vw,62px);line-height:1.02;font-weight:700;letter-spacing:-.035em;font-variant-numeric:tabular-nums;margin-top:4px}
 #hero p{font-size:16px;font-weight:500}
@@ -110,15 +110,21 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 .seg{display:flex;background:var(--card);border-radius:12px;padding:3px}
 .seg button{flex:1 1 auto;padding:0 6px;border-radius:9px;font-size:14px;color:var(--soft)}
 .seg [aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px #0c1f1733}
-.peek .more{display:none!important}
+.peek .more,.peek #track,.peek #setup>:not(.group,#go,.foot),.peek #demo{display:none!important}
+.peek .pad{gap:10px;padding-bottom:12px}
+.peek #hero{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;padding:11px 16px}
+.peek #hero h2{font-size:18px}.peek #hero p{font-size:14px}
+.peek #hero strong{grid-area:1/2/3/3;margin:0;font-size:36px}
 
 /* over the map */
 #top{position:absolute;z-index:1100;inset:12px 12px auto;display:flex;align-items:center;gap:2px;background:var(--bg);border-radius:16px;box-shadow:var(--shadow);padding:5px}
 #top div{flex:1;line-height:1.25;overflow:hidden}
 #top b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #top small{font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
-#view{position:absolute;z-index:1100;right:12px;bottom:46px;display:flex;align-items:center;gap:8px;background:var(--bg);box-shadow:var(--shadow);border-radius:22px;font-size:14px;padding:0 16px 0 13px}
-#view svg{width:18px;height:18px}
+#ctl{position:absolute;z-index:1100;right:12px;bottom:46px;display:flex;gap:8px}
+#ctl button{background:var(--bg);box-shadow:var(--shadow);border-radius:22px;font-size:14px}
+#view{display:flex;align-items:center;gap:8px;padding:0 16px 0 13px}
+#ctl svg{width:18px;height:18px}
 #hint{position:absolute;z-index:1100;left:50%;top:14px;translate:-50% 0;background:var(--bg);box-shadow:var(--shadow);padding:9px 16px;border-radius:20px;font-size:14px;font-weight:500;white-space:nowrap}
 
 /* map drawing */
@@ -140,8 +146,8 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
   main{display:block;position:relative}
   #mapbox{position:absolute;inset:0}
   #sheet{position:absolute;z-index:2;left:16px;top:16px;width:392px;margin:0;max-height:calc(100% - 32px);border-radius:20px;box-shadow:var(--shadow)}
-  #grab{visibility:hidden;min-height:16px}
-  #top{left:424px;top:16px;right:auto;width:340px}#view{bottom:28px;right:16px}#hint{left:calc(50% + 204px)}
+  #grab{visibility:hidden;min-height:16px}#hero{touch-action:auto}
+  #top{left:424px;top:16px;right:auto;width:340px}#ctl{bottom:28px;right:16px}#grow{display:none}#hint{left:calc(50% + 204px)}
   .leaflet-bottom{bottom:0}
   #hero strong{font-size:60px}
 }
@@ -165,6 +171,8 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
 <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
+<symbol id="i-maximize-2" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9" /> <polyline points="9 21 3 21 3 15" /> <line x1="21" x2="14" y1="3" y2="10" /> <line x1="3" x2="10" y1="21" y2="14" /></symbol>
+<symbol id="i-minimize-2" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20" /> <polyline points="20 10 14 10 14 4" /> <line x1="14" x2="21" y1="10" y2="3" /> <line x1="3" x2="10" y1="21" y2="14" /></symbol>
 </svg>
 <main>
   <div id="mapbox">
@@ -175,10 +183,12 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
       <div><b id="where"></b><small id="aim"></small></div>
       <button type="button" id="sound" class="icon" aria-label="Sound alerts"><svg class="i"><use id="soundicon" href="#i-volume-x"/></svg></button>
     </div>
-    <button id="view" type="button" hidden><svg class="i"><use id="viewicon" href="#i-route"/></svg><span id="viewtext"></span></button>
+    <div id="ctl"><button id="grow" type="button" class="icon" aria-label="Bigger map"><svg class="i"><use id="growicon" href="#i-maximize-2"/></svg></button>
+    <button id="view" type="button" hidden><svg class="i"><use id="viewicon" href="#i-route"/></svg><span id="viewtext"></span></button></div>
   </div>
 
   <section id="sheet">
+    <button type="button" id="grab" aria-label="Show or hide details" aria-expanded="true"></button>
     <form id="setup" class="pad" autocomplete="off">
       <header><h1>Dawdle</h1><p class="soft">The slowest pace that still gets you there on time.</p></header>
       <p id="err" role="alert" hidden></p>
@@ -203,7 +213,6 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
     </form>
 
     <div id="trip" hidden>
-      <button type="button" id="grab" aria-label="Show or hide details" aria-expanded="true"></button>
       <div class="pad">
         <div id="hero"><h2 id="verdict" role="status"></h2><strong id="big"></strong><p id="detail"></p></div>
         <div id="demobar" hidden><div class="seg" id="acts" role="group" aria-label="Demo pace"></div></div>
@@ -218,6 +227,6 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="demo-route.js"></script>
-<script src="dawdle.js"></script>
+<script src="dawdle.js?v=3"></script>
 </body>
 </html>
