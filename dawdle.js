@@ -28,13 +28,18 @@ const MODES = {
 
 /* ---------- saved settings ---------- */
 const KEY = 'stay-ahead-1';                          // the app's first name; kept so saved settings still load
-let S = {mode: 'walk', buffer: 2, paces: {}, dest: null, time: '', trip: null, sound: false};
-try { S = {...S, ...JSON.parse(localStorage.getItem(KEY) || '{}')}; } catch (e) {}
+let S = {mode: 'walk', early: 0, paces: {}, dest: null, time: '', trip: null, sound: false};
+try {
+  const old = JSON.parse(localStorage.getItem(KEY) || '{}');
+  if ('buffer' in old) { if (old.buffer !== 2 && !('early' in old)) old.early = old.buffer; delete old.buffer; }   // 2 used to be set for everyone without saying so
+  S = {...S, ...old};
+} catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const paceValues = m => S.paces[m] || MODES[m].paces.map(p => p[1]);
 
 /* ---------- formatting ---------- */
 const clock = ms => new Date(ms).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+const bare = ms => clock(ms).replace(/\s*[ap]\.?m\.?$/i, '');      // no am/pm, for tight spots
 const dur = sec => {
   const s = Math.max(0, Math.floor(sec)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
@@ -355,7 +360,7 @@ function drawSetup() {
   const vals = paceValues(S.mode), m = MODES[S.mode];
   const row = (c, name, less, value, more) => `<div class="pace"><i class="d" style="--c:${c}"></i><span>${name}</span><button type="button" ${less}>${svg('minus')}</button><output>${value}</output><button type="button" ${more}>${svg('plus')}</button></div>`;
   $('paces').innerHTML = m.paces.map((p, i) => row(COLORS[i], p[0], `data-p="${i}" data-by="-1" aria-label="Slower ${p[0]}"`, m.by === 'time' ? vals[i] + '%' : kmh(vals[i]), `data-p="${i}" data-by="1" aria-label="Faster ${p[0]}"`)).join('')
-    + row('var(--soft)', 'Arrive early by', 'data-buf="-1" aria-label="Less spare time"', S.buffer + ' min', 'data-buf="1" aria-label="More spare time"');
+    + row('var(--soft)', 'Arrive early by', 'data-buf="-1" aria-label="Less spare time"', S.early + ' min', 'data-buf="1" aria-label="More spare time"');
   $('pacenote').hidden = m.by !== 'time';
 }
 $('setup').addEventListener('click', e => {
@@ -364,7 +369,7 @@ $('setup').addEventListener('click', e => {
     const i = +b.dataset.p, v = [...paceValues(S.mode)], step = MODES[S.mode].step, top = MODES[S.mode].by === 'time' ? 100 : 130;
     const lo = i ? v[i - 1] + step : step, hi = i < v.length - 1 ? v[i + 1] - step : top;
     v[i] = Math.min(hi, Math.max(lo, v[i] + step * b.dataset.by)); S.paces = {...S.paces, [S.mode]: v};
-  } else if (b.dataset.buf) S.buffer = Math.min(30, Math.max(0, S.buffer + +b.dataset.buf));
+  } else if (b.dataset.buf) S.early = Math.min(30, Math.max(0, S.early + +b.dataset.buf));
   else if (b.id === 'reset') S.paces = {...S.paces, [S.mode]: undefined};
   else return;
   save(); drawSetup();
@@ -422,7 +427,7 @@ function open(t) {
   trip = {s: 0, off: 0, trail: [], misses: 0, zone: null, ...t};
   Object.assign(trip, (({s, off}) => ({s, off}))(snap(trip.route, trip.ll, 0)));
   $('setup').hidden = true; $('trip').hidden = false; $('top').hidden = false; $('hint').hidden = true; $('demobar').hidden = !t.demo;
-  $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10×, arrive' : 'Arrive'} by ${clock(t.deadline)}`;
+  $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10×, arrive' : 'Arrive'} by ${clock(t.deadline)}${S.early ? `, aiming for ${bare(t.deadline - S.early * 60000)}` : ''}`;
   $('sheet').scrollTop = 0; auto = true; whole = true; showView(); peek(false);
   pin.setLatLng(t.dest.ll).addTo(map); me.setLatLng(trip.ll).addTo(map); if (!t.demo) halo.addTo(map);
   walls = MODES[t.mode].paces.map((p, i) => L.marker([0, 0], icon(`<div class="wall" style="--c:${COLORS[i]}"><i></i><span><i class="d"></i>${p[0]}</span></div>`, 500 + i)));
@@ -487,22 +492,24 @@ function drawMap() {
 function tick() {
   if (!trip) return;
   const t = trip, r = t.route, m = MODES[t.mode], vals = paceValues(t.mode), now = t.now();
-  const T = (t.deadline - S.buffer * 60000 - now) / 1000;
+  const cushion = S.early * 60, T = (t.deadline - now) / 1000 - cushion;   // the barriers reach the destination when T hits 0
   const st = t.st = standing(r, t.s, t.off, t.mode, vals, T), n = st.length, last = st[n - 1];
   const togo = r.len - t.s + t.off;
   if (!t.done && togo < Math.max(25, Math.min(50, t.acc || 0))) { t.done = true; t.arrived = T; }
   else if (t.done && togo > 150) t.done = false;                       // walked on past it, or the first fix was wrong
-  const zone = t.done ? 0 : zoneOf(st);
+  const zone = t.done ? 0 : zoneOf(st), tight = zone === n && last.slack + cushion >= 0;   // tight: past your early target, but still on time
   if (t.zone != null && zone !== t.zone && !t.done) alertZone(zone > t.zone);
   t.zone = zone;
 
-  $('hero').style.setProperty('--b', COLORS[zone]); $('hero').style.setProperty('--t', INKS[zone]);
-  const said = t.done ? 'You made it' : m.say[zone];
+  const shade = tight ? n - 1 : zone;
+  $('hero').style.setProperty('--b', COLORS[shade]); $('hero').style.setProperty('--t', INKS[shade]);
+  const said = t.done ? 'You made it' : tight ? 'You’re into your spare time' : m.say[zone];
   if ($('verdict').textContent !== said) $('verdict').textContent = said;   // only on change, so screen readers speak it once
-  const by = clock(t.deadline), left = t.arrived + S.buffer * 60;
-  $('big').textContent = dur(Math.abs(t.done ? left : zone < n ? st[zone].slack : last.slack));
+  const by = clock(t.deadline), left = t.arrived + cushion;
+  $('big').textContent = dur(Math.abs(t.done ? left : zone < n ? st[zone].slack : last.slack + cushion));
   $('detail').textContent = t.done ? `${left >= 0 ? 'before' : 'after'} ${by}`
-    : zone < n ? m.next[zone] : `behind, arriving at ${clock(now + last.need * 1000)} at best`;
+    : zone < n ? (cushion && zone === n - 1 ? 'until you’re into your spare time' : m.next[zone])
+    : tight ? 'until you’ll be late' : `behind, arriving at ${clock(now + last.need * 1000)} at best`;
 
   if (!zooming) drawMap();
 
@@ -520,11 +527,11 @@ function tick() {
   /* paces */
   $('who').hidden = !!t.done;
   $('who').innerHTML = st.map((q, i) => {
-    const late = q.slack < 0;
-    return `<div class="who${late ? ' gone' : ''}" style="--c:${COLORS[i]};${i === zone ? `--on:${COLORS[i]}` : ''}"><h3><i class="d"></i>${m.paces[i][0]}</h3><strong>${dur(Math.abs(q.slack))}</strong><small>${late ? 'late' : 'to spare'}</small><small>Arrive ${clock(now + q.need * 1000).replace(/\s*[ap]\.?m\.?$/i, '')}</small></div>`;
+    const late = q.slack < 0, over = late && q.slack + cushion >= 0;
+    return `<div class="who${late ? ' gone' : ''}" style="--c:${COLORS[i]};${i === zone ? `--on:${COLORS[i]}` : ''}"><h3><i class="d"></i>${m.paces[i][0]}</h3><strong>${dur(Math.abs(late && !over ? q.slack + cushion : q.slack))}</strong><small>${over ? 'over target' : late ? 'late' : 'to spare'}</small><small>Arrive ${bare(now + q.need * 1000)}</small></div>`;
   }).join('');
 
-  $('togo').textContent = dist(togo); $('left').textContent = T > 0 ? dur(T) : '0:00';
+  $('togo').textContent = dist(togo); $('left').textContent = dur(T + cushion);
   const v = mySpeed(now); $('speed').textContent = v == null ? '–' : kmh(v * 3.6);
   const age = (Date.now() - t.fixAt) / 1000, notes = [];
   if (!t.demo && age > 15) notes.push(`Last location was ${dur(age)} ago.`);
@@ -558,7 +565,7 @@ function demo() {
   const D = window.DEMO_ROUTE, r = makeRoute(D.pts), t0 = Date.now(); let last = performance.now(), sim = 0;
   const vals = paceValues('walk'), T = r.len / (vals[0] / 3.6) + 75;
   const acts = [['Stopped', 0], ['Dawdling', vals[0]], ['Walking', vals[1]], ['Running', vals[2]]];
-  open({demo: true, mode: 'walk', dest: {name: D.name, ll: r.pts[r.pts.length - 1]}, deadline: t0 + (T + S.buffer * 60) * 1000,
+  open({demo: true, mode: 'walk', dest: {name: D.name, ll: r.pts[r.pts.length - 1]}, deadline: t0 + (T + S.early * 60) * 1000,
     route: r, ll: r.pts[0], acc: 5, fixAt: t0, act: vals[0], now: () => t0 + sim * 1000,
     step() {
       const p = performance.now(), dt = Math.min(1, (p - last) / 1000) * FAST; last = p;
