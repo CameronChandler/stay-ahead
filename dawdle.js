@@ -1,5 +1,5 @@
 {
-/* Stay ahead
+/* Dawdle
    The idea: with T seconds left, a pace of v m/s can still cover v*T metres.
    So the barrier for that pace sits v*T metres short of the destination and closes in at speed v.
    While you are in front of it, that pace still gets you there on time.
@@ -7,22 +7,27 @@
 
 const $ = id => document.getElementById(id);
 const FRAMED = window.top !== window.self;           // inside a preview frame there is no GPS or network
-const COLORS = ['#14833b', '#ffc21a', '#e3203f', '#3c1d78'];
-const INKS = ['#fff', '#1d1330', '#fff', '#fff'];
+const COLORS = ['#157f48', '#f7b718', '#d62f3c', '#46307a'];
+const INKS = ['#fff', '#2a1e00', '#fff', '#fff'];
+const WIDE = matchMedia('(min-width:860px)');
 
 const MODES = {
-  walk: {label: 'Walk', costing: 'pedestrian', by: 'dist', step: .5, paces: [['Dawdle', 3], ['Walk', 5], ['Run', 9]],
-    say: ['You can dawdle', 'Walk, don’t dawdle', 'Run', 'Too late, even running']},
-  bike: {label: 'Bike', costing: 'bicycle', by: 'dist', step: 1, paces: [['Cruise', 12], ['Steady', 18], ['Fast', 25]],
-    say: ['You can cruise', 'Keep a steady pace', 'Ride fast', 'Too late, even riding fast']},
-  drive: {label: 'Drive', costing: 'auto', by: 'time', step: 5, paces: [['Heavy traffic', 50], ['Some traffic', 75], ['Clear roads', 100]],
-    say: ['Fine, even in heavy traffic', 'Fine, unless traffic is heavy', 'Only if the roads stay clear', 'Too late, even on clear roads']},
-  bus: {label: 'Bus', costing: 'bus', by: 'dist', step: 1, paces: [['Slow bus', 10], ['Usual bus', 18], ['Quick bus', 28]],
-    say: ['Fine, even on a slow bus', 'Fine on a usual bus', 'Only on a quick bus', 'Too late, even on a quick bus']}
+  walk: {label: 'Walk', icon: 'footprints', costing: 'pedestrian', by: 'dist', step: .5, paces: [['Dawdle', 3], ['Walk', 5], ['Run', 9]],
+    say: ['You can dawdle', 'Walk, don’t dawdle', 'Run', 'Too late, even running'],
+    next: ['until you need to walk', 'until you need to run', 'until you’ll be late']},
+  bike: {label: 'Bike', icon: 'bike', costing: 'bicycle', by: 'dist', step: 1, paces: [['Cruise', 12], ['Steady', 18], ['Fast', 25]],
+    say: ['You can cruise', 'Keep a steady pace', 'Ride fast', 'Too late, even riding fast'],
+    next: ['until you need a steady pace', 'until you need to ride fast', 'until you’ll be late']},
+  drive: {label: 'Drive', icon: 'car', costing: 'auto', by: 'time', step: 5, paces: [['Heavy traffic', 50], ['Some traffic', 75], ['Clear roads', 100]],
+    say: ['Fine, even in heavy traffic', 'Fine, unless traffic is heavy', 'Only if the roads stay clear', 'Too late, even on clear roads'],
+    next: ['until heavy traffic would make you late', 'until some traffic would make you late', 'until you’ll be late']},
+  bus: {label: 'Bus', icon: 'bus', costing: 'bus', by: 'dist', step: 1, paces: [['Slow bus', 10], ['Usual bus', 18], ['Quick bus', 28]],
+    say: ['Fine, even on a slow bus', 'Fine on a usual bus', 'Only on a quick bus', 'Too late, even on a quick bus'],
+    next: ['until a slow bus would make you late', 'until a usual bus would make you late', 'until you’ll be late']}
 };
 
 /* ---------- saved settings ---------- */
-const KEY = 'stay-ahead-1';
+const KEY = 'stay-ahead-1';                          // the app's first name; kept so saved settings still load
 let S = {mode: 'walk', buffer: 2, paces: {}, dest: null, time: '', trip: null, sound: false};
 try { S = {...S, ...JSON.parse(localStorage.getItem(KEY) || '{}')}; } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
@@ -36,7 +41,6 @@ const dur = sec => {
 };
 const dist = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 1e4 ? 2 : 0)} km`;
 const kmh = v => `${(+v).toFixed(1).replace(/\.0$/, '')} km/h`;
-const paceText = (m, v) => MODES[m].by === 'time' ? `${v}% of usual speed` : kmh(v);
 
 /* ---------- geometry ---------- */
 const RAD = Math.PI / 180;
@@ -164,8 +168,8 @@ async function findRoute(from, to, mode) {
 }
 
 /* ---------- map ---------- */
-let here = null, trip = null, auto = true, whole = true, moving = false;
-const map = L.map('map', {zoomControl: false, attributionControl: true}).setView(FRAMED ? window.DEMO_ROUTE.pts[0] : S.dest ? S.dest.ll : [20, 0], FRAMED || S.dest ? 14 : 2);
+let here = null, trip = null, auto = true, whole = true;
+const map = L.map('map', {zoomControl: false, zoomSnap: .25}).setView(FRAMED ? window.DEMO_ROUTE.pts[0] : S.dest ? S.dest.ll : [20, 0], FRAMED || S.dest ? 14 : 2);
 if (FRAMED) map.setMinZoom(13);                      // the preview only carries a small patch of map
 map.attributionControl.setPrefix(false);
 const CREDIT = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
@@ -179,26 +183,35 @@ if (FRAMED) {                                        // saved patch of London: o
   new Patch({maxZoom: 19, minNativeZoom: 14, maxNativeZoom: 16, attribution: CREDIT}).addTo(map);
 } else L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: CREDIT}).addTo(map);
 const icon = (html, z) => ({icon: L.divIcon({className: '', html, iconSize: [0, 0]}), zIndexOffset: z, interactive: false, keyboard: false});
-const pin = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31]}), interactive: false, zIndexOffset: 400});
-const me = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [26, 26], iconAnchor: [13, 13]}), interactive: false, zIndexOffset: 900});
-const halo = L.circle([0, 0], {radius: 1, stroke: false, fillColor: '#1d1330', fillOpacity: .12, interactive: false});
-const casing = L.polyline([], {color: '#fff', weight: 13, interactive: false}).addTo(map);
-const zones = COLORS.map(c => L.polyline([], {color: c, weight: 8, interactive: false, lineCap: 'butt'}).addTo(map));
+const pin = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="pin"></div>', iconSize: [28, 28], iconAnchor: [14, 33]}), interactive: false, zIndexOffset: 400});
+const me = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [24, 24], iconAnchor: [12, 12]}), interactive: false, zIndexOffset: 900});
+const halo = L.circle([0, 0], {radius: 1, stroke: false, fillColor: '#1a73e8', fillOpacity: .14, interactive: false});
+const casing = L.polyline([], {color: '#fff', weight: 11, interactive: false}).addTo(map);
+const zones = COLORS.map(c => L.polyline([], {color: c, weight: 7, interactive: false, lineCap: 'butt'}).addTo(map));
 let walls = [];
 map.on('dragstart', () => { auto = false; showView(); });
 map.on('click', e => { if (!trip) setDest({name: 'Dropped pin', sub: '', ll: [e.latlng.lat, e.latlng.lng]}, true); });
 new ResizeObserver(() => { map.invalidateSize(); if (trip) frame(true); }).observe($('mapbox'));
 
-function showView() { $('view').hidden = !trip; $('view').textContent = !auto ? 'Re-centre' : whole ? 'Follow me' : 'Whole route'; }
+function showView() {
+  $('view').hidden = !trip;
+  $('viewtext').textContent = !auto ? 'Re-centre' : whole ? 'Follow me' : 'Whole route';
+  $('viewicon').setAttribute('href', auto && !whole ? '#i-route' : '#i-locate-fixed');
+}
 $('view').onclick = () => { if (!auto) auto = true; else whole = !whole; showView(); frame(true); };
+$('grab').onclick = () => $('grab').setAttribute('aria-expanded', !$('trip').classList.toggle('peek'));
+function look(ll, z, opt) {                            // centre a point in the part of the map the panel leaves clear
+  map.setView(map.unproject(map.project(ll, z).subtract(WIDE.matches ? [204, 0] : [0, 20]), z), z, opt);
+}
 function frame(jump) {
   if (!trip || !trip.route || !auto) return;
   const pos = trip.ll, opt = {animate: !jump};
   if (whole) {
     const pts = [pos, ...slice(trip.route, trip.s, trip.route.len)];
     for (const w of trip.st || []) if (w.at != null && w.at < trip.s && trip.s - w.at < 400) pts.push(pointAt(trip.route, w.at).ll);
-    map.fitBounds(L.latLngBounds(pts), {padding: [44, 44], maxZoom: 17, ...opt});
-  } else map.setView(pos, 17, opt);
+    const pad = WIDE.matches ? {paddingTopLeft: [456, 96], paddingBottomRight: [64, 64]} : {paddingTopLeft: [36, 104], paddingBottomRight: [36, map.getSize().y > 330 ? 96 : 44]};
+    map.fitBounds(L.latLngBounds(pts), {...pad, maxZoom: 17, ...opt});
+  } else look(pos, 17, opt);
 }
 
 /* ---------- setup screen ---------- */
@@ -207,7 +220,7 @@ function setDest(d, keepView) {
   S.dest = d; save();
   $('dest').value = d.name; $('hits').hidden = true;
   pin.setLatLng(d.ll).addTo(map);
-  if (!keepView) map.setView(d.ll, 15);
+  if (!keepView) look(d.ll, 15);
 }
 let deb, seq = 0;
 async function lookup(deep) {
@@ -220,7 +233,7 @@ async function lookup(deep) {
     $('hits').replaceChildren(...(list.length ? list.map(h => {
       const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small');
       b.type = 'button'; b.textContent = h.name; s.textContent = h.sub; b.append(s); b.onclick = () => setDest(h); li.append(b); return li;
-    }) : [Object.assign(document.createElement('li'), {textContent: 'No match. Try a fuller name, or tap the map.', style: 'padding:12px'})]));
+    }) : [Object.assign(document.createElement('li'), {textContent: 'No match. Try a fuller name, or tap the map.', className: 'none'})]));
     $('hits').hidden = false;
   } catch (e) {
     if (n !== seq) return;
@@ -230,7 +243,7 @@ async function lookup(deep) {
       $('hits').replaceChildren(li); $('hits').hidden = false; return;
     }
     $('hits').hidden = true;
-    fail(FRAMED ? 'This preview can’t search for places. Try the pretend walk instead.' : 'Place search isn’t answering. Tap the map to set your destination instead.');
+    fail(FRAMED ? 'This preview can’t search for places. Try the demo walk instead.' : 'Place search isn’t answering. Tap the map to set your destination instead.');
   }
 }
 $('dest').oninput = () => { S.dest = null; clearTimeout(deb); deb = setTimeout(lookup, 350); };
@@ -255,15 +268,17 @@ document.querySelectorAll('[data-add]').forEach(b => {
 });
 setInterval(() => { if (!trip) showUntil(); }, 10000);
 
+const svg = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
 function drawSetup() {
   $('modes').replaceChildren(...Object.entries(MODES).map(([k, m]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = m.label;
+    const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${svg(m.icon)}${m.label}`;
     b.setAttribute('aria-pressed', k === S.mode); b.onclick = () => { S.mode = k; save(); drawSetup(); }; return b;
   }));
   const vals = paceValues(S.mode), m = MODES[S.mode];
-  $('paces').innerHTML = m.paces.map((p, i) => `<div class="pace"><i style="--c:${COLORS[i]}"></i><span>${p[0]}</span><button type="button" data-p="${i}" data-by="-1" aria-label="Slower ${p[0]}">−</button><output>${m.by === 'time' ? vals[i] + '%' : kmh(vals[i])}</output><button type="button" data-p="${i}" data-by="1" aria-label="Faster ${p[0]}">+</button></div>`).join('')
-    + (m.by === 'time' ? '<p class="soft small" style="margin-top:8px">Percent of the usual speed on each road.</p>' : '');
-  $('buf').textContent = `${S.buffer} min`;
+  const row = (c, name, less, value, more) => `<div class="pace"><i class="d" style="--c:${c}"></i><span>${name}</span><button type="button" ${less}>${svg('minus')}</button><output>${value}</output><button type="button" ${more}>${svg('plus')}</button></div>`;
+  $('paces').innerHTML = m.paces.map((p, i) => row(COLORS[i], p[0], `data-p="${i}" data-by="-1" aria-label="Slower ${p[0]}"`, m.by === 'time' ? vals[i] + '%' : kmh(vals[i]), `data-p="${i}" data-by="1" aria-label="Faster ${p[0]}"`)).join('')
+    + row('var(--soft)', 'Arrive early by', 'data-buf="-1" aria-label="Less spare time"', S.buffer + ' min', 'data-buf="1" aria-label="More spare time"');
+  $('pacenote').hidden = m.by !== 'time';
 }
 $('setup').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -280,7 +295,7 @@ $('setup').addEventListener('click', e => {
 /* ---------- running a trip ---------- */
 let watch = null, wake = null;
 const GEO = {enableHighAccuracy: true, maximumAge: 2000, timeout: 20000};
-const whyNoFix = e => FRAMED ? 'This preview can’t see your location. Try the pretend walk instead.'
+const whyNoFix = e => FRAMED ? 'This preview can’t see your location. Try the demo walk instead.'
   : e && e.code === 1 ? 'Location is turned off for this page. Allow it in your browser’s site settings, then press Start again.'
   : 'Couldn’t get your location. Move somewhere with a clearer view of the sky and press Start again.';
 const firstFix = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, GEO) : no());
@@ -311,10 +326,11 @@ function open(t) {
   close();
   trip = {s: 0, off: 0, trail: [], misses: 0, zone: null, ...t};
   Object.assign(trip, (({s, off}) => ({s, off}))(snap(trip.route, trip.ll, 0)));
-  $('setup').hidden = true; $('trip').hidden = false; $('hint').hidden = true; $('demobar').hidden = !t.demo;
+  $('setup').hidden = true; $('trip').hidden = false; $('top').hidden = false; $('hint').hidden = true; $('demobar').hidden = !t.demo;
+  $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10× speed, arrive' : 'Arrive'} by ${clock(t.deadline)}`;
   $('sheet').scrollTop = 0; auto = true; whole = true; showView();
   pin.setLatLng(t.dest.ll).addTo(map); me.setLatLng(trip.ll).addTo(map); if (!t.demo) halo.addTo(map);
-  walls = MODES[t.mode].paces.map((p, i) => L.marker([0, 0], icon(`<div class="wall" style="--c:${COLORS[i]};--k:${INKS[i]}"><i></i><u></u><span>${p[0]}</span></div>`, 500 + i)));
+  walls = MODES[t.mode].paces.map((p, i) => L.marker([0, 0], icon(`<div class="wall" style="--c:${COLORS[i]}"><i></i><span><i class="d"></i>${p[0]}</span></div>`, 500 + i)));
   keepAwake(); tick(); frame(true); lastFrame = performance.now();
 }
 function close() {
@@ -322,7 +338,7 @@ function close() {
   if (wake) wake.release().catch(() => {}); wake = null;
   trip = null; walls.forEach(w => w.remove()); walls = []; me.remove(); halo.remove(); casing.setLatLngs([]); zones.forEach(z => z.setLatLngs([]));
 }
-$('change').onclick = () => { S.trip = null; save(); close(); $('trip').hidden = true; $('setup').hidden = false; $('hint').hidden = FRAMED; showView(); showUntil(); };
+$('change').onclick = () => { S.trip = null; save(); close(); $('trip').hidden = true; $('top').hidden = true; $('setup').hidden = false; $('hint').hidden = FRAMED; showView(); showUntil(); };
 
 function onFix(p) {
   if (!trip || trip.demo) return;
@@ -371,14 +387,13 @@ function tick() {
   if (t.zone != null && zone !== t.zone && !t.done) alertZone(zone > t.zone);
   t.zone = zone;
 
-  $('band').style.setProperty('--b', COLORS[zone]); $('band').style.setProperty('--t', INKS[zone]);
+  $('hero').style.setProperty('--b', COLORS[zone]); $('hero').style.setProperty('--t', INKS[zone]);
   const said = t.done ? 'You made it' : m.say[zone];
   if ($('verdict').textContent !== said) $('verdict').textContent = said;   // only on change, so screen readers speak it once
-  const nm = i => m.paces[i][0].toLowerCase(), by = clock(t.deadline);
-  const spare = S.buffer ? `, ${S.buffer} min early` : '';
-  $('detail').textContent = t.done ? (t.arrived >= 0 ? `${dur(t.arrived + S.buffer * 60)} before ${by}.` : `${dur(Math.abs(t.arrived + S.buffer * 60))} ${t.arrived + S.buffer * 60 >= 0 ? 'before' : 'after'} ${by}.`)
-    : zone < n ? `The ${nm(zone)} barrier reaches you in ${dur(st[zone].slack)}.`
-    : `At that pace you’d get there at ${clock(now + last.need * 1000)}, ${dur(-last.slack)} after your target.`;
+  const by = clock(t.deadline), left = t.arrived + S.buffer * 60;
+  $('big').textContent = dur(Math.abs(t.done ? left : zone < n ? st[zone].slack : last.slack));
+  $('detail').textContent = t.done ? `${left >= 0 ? 'before' : 'after'} ${by}`
+    : zone < n ? m.next[zone] : `behind, arriving at ${clock(now + last.need * 1000)} at best`;
 
   /* map */
   me.setLatLng(t.ll); halo.setLatLng(t.ll).setRadius(Math.min(t.acc || 0, 200));
@@ -399,25 +414,25 @@ function tick() {
   const e = st.map(q => x(q.reach)), parts = [[COLORS[n], e[n - 1]]];
   for (let i = n - 1; i > 0; i--) parts.push([COLORS[i], e[i - 1] - e[i]]);
   parts.push([COLORS[0], 100 - e[0]]);
-  const mx = x(rem);
+  const mx = t.done ? 100 : x(rem);
   $('track').innerHTML = `<div class="bar">${parts.map(p => `<b style="width:${p[1]}%;background:${p[0]}"></b>`).join('')}</div>`
     + (t.done ? '' : st.map((q, i) => q.reach > span ? '' : `<div class="gate" style="left:${e[i]}%;--c:${COLORS[i]}"></div>`).join(''))
-    + `<div class="me" style="left:${mx}%"></div><span style="left:${Math.max(5, Math.min(mx, 68))}%">You</span><span class="end">Destination</span>`;
+    + `<div class="me" style="left:${mx}%"></div>${t.done ? '' : `<span style="left:${Math.max(4, Math.min(mx, 66))}%">You</span>`}<span class="end">Destination</span>`;
 
   /* paces */
   $('who').hidden = !!t.done;
   $('who').innerHTML = st.map((q, i) => {
     const late = q.slack < 0;
-    return `<div class="who${late ? ' gone' : ''}"><i style="--c:${COLORS[i]}"></i><b>${m.paces[i][0]}</b><strong>${t.done ? '' : late ? dur(-q.slack) + ' late' : dur(q.slack) + ' to spare'}</strong><small>${paceText(t.mode, vals[i])}, there at ${clock(now + q.need * 1000)}</small></div>`;
+    return `<div class="who${late ? ' gone' : ''}" style="--c:${COLORS[i]};${i === zone ? `--on:${COLORS[i]}` : ''}"><h3><i class="d"></i>${m.paces[i][0]}</h3><strong>${dur(Math.abs(q.slack))}</strong><small>${late ? 'late' : 'to spare'}</small><small>Arrive ${clock(now + q.need * 1000)}</small></div>`;
   }).join('');
 
   $('togo').textContent = dist(togo); $('left').textContent = T > 0 ? dur(T) : '0:00';
   const v = mySpeed(now); $('speed').textContent = v == null ? '–' : kmh(v * 3.6);
-  const age = (Date.now() - t.fixAt) / 1000, notes = [`Aiming for ${t.dest.name}, ${by}${spare}.`];
+  const age = (Date.now() - t.fixAt) / 1000, notes = [];
   if (!t.demo && age > 15) notes.push(`Last location was ${dur(age)} ago.`);
-  else if (!t.demo && t.acc > 60) notes.push(`Location is rough right now (within ${dist(t.acc)}).`);
+  else if (!t.demo && t.acc > 60) notes.push(`Location is rough right now, within ${dist(t.acc)}.`);
   if (t.note) notes.push(t.note);
-  $('note').textContent = notes.join(' ');
+  $('note').textContent = notes.join(' '); $('note').hidden = !notes.length;
 }
 let lastFrame = 0;
 setInterval(() => {
@@ -436,10 +451,10 @@ function alertZone(worse) {
   try { navigator.vibrate && navigator.vibrate(worse ? [200, 100, 200] : 100); } catch (e) {}
   if (S.sound && audio) { beep(worse ? 660 : 520, 0); beep(worse ? 440 : 780, .22); }
 }
-const showSound = () => { $('sound').textContent = S.sound ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', S.sound); };
+const showSound = () => { $('soundicon').setAttribute('href', S.sound ? '#i-volume-2' : '#i-volume-x'); $('sound').setAttribute('aria-pressed', S.sound); };
 $('sound').onclick = () => { S.sound = !S.sound; save(); showSound(); primeSound(); if (S.sound && audio) beep(660, 0); };
 
-/* ---------- pretend walk ---------- */
+/* ---------- demo walk ---------- */
 const FAST = 10;
 function demo() {
   const D = window.DEMO_ROUTE, r = makeRoute(D.pts), t0 = Date.now(); let last = performance.now(), sim = 0;
