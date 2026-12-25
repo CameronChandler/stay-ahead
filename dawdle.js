@@ -190,19 +190,49 @@ async function findRoute(from, to, mode) {
 
 /* ---------- map ---------- */
 let here = null, trip = null, auto = true, whole = true;
-const map = L.map('map', {zoomControl: false, zoomSnap: .25}).setView(FRAMED ? window.DEMO_ROUTE.pts[0] : S.dest ? S.dest.ll : [20, 0], FRAMED || S.dest ? 14 : 2);
+const map = L.map('map', {zoomControl: false, zoomSnap: 0, renderer: L.svg({padding: .6})}).setView(FRAMED ? window.DEMO_ROUTE.pts[0] : S.dest ? S.dest.ll : [20, 0], FRAMED || S.dest ? 14 : 2);
 if (FRAMED) map.setMinZoom(13);                      // the preview only carries a small patch of map
 map.attributionControl.setPrefix(false);
 const CREDIT = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-if (FRAMED) {                                        // saved patch of London: one picture per zoom, [first column, first row, columns, rows]
-  const SHEETS = {14: [8184, 5446, 5, 4], 15: [16370, 10894, 6, 4], 16: [32744, 21789, 5, 6]};
-  const Patch = L.GridLayer.extend({createTile(c) {
-    const el = document.createElement('div'), z = this._clampZoom(c.z), [x0, y0, w, h] = SHEETS[z], n = this.getTileSize().x, x = c.x - x0, y = c.y - y0;
-    if (x >= 0 && y >= 0 && x < w && y < h) el.style.cssText = `background:url(demo-map-${z}.png) ${-x * n}px ${-y * n}px/${w * n}px ${h * n}px`;
+/* Map tiles are toned down once, as they load. A CSS filter would be recalculated on every frame of a zoom. */
+const isDark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')) === 'dark';
+function tone(g) {
+  try {
+    const im = g.getImageData(0, 0, 256, 256), d = im.data, dark = isDark(), keep = dark ? .2 : .28, gain = dark ? .8 : .93, lift = dark ? 14 : 19;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2], base = dark ? 255 - l : l;
+      for (let k = 0; k < 3; k++) d[i + k] = (base + (d[i + k] - l) * keep) * gain + lift;
+    }
+    g.putImageData(im, 0, 0);
+  } catch (e) {}                                       // can't read the pixels: leave the tile as it came
+}
+/* in the preview: a saved patch of London, one picture per zoom, [first column, first row, columns, rows] */
+const SHEETS = {14: [8184, 5446, 5, 4], 15: [16370, 10894, 6, 4], 16: [32744, 21789, 5, 6]};
+const Tiles = L.GridLayer.extend({
+  createTile({x, y, z}, done) {
+    const el = document.createElement('canvas'), img = el.img = new Image(); let sx = 0, sy = 0;
+    el.width = el.height = 256; el.dataset.c = `${z}/${x}/${y}`;
+    img.crossOrigin = 'anonymous';
+    img.onload = () => { const g = el.getContext('2d', {willReadFrequently: true}); g.drawImage(img, sx, sy, 256, 256, 0, 0, 256, 256); tone(g); el.img = null; done(null, el); };
+    img.onerror = () => {                              // refused with pixel access? show it in its own colours
+      if (img.crossOrigin == null) return done(new Error('no tile'), el);
+      const url = img.src; img.removeAttribute('crossorigin'); img.src = url;
+    };
+    if (FRAMED) {
+      const [x0, y0, w, h] = SHEETS[z]; sx = (x - x0) * 256; sy = (y - y0) * 256;
+      if (x >= x0 && y >= y0 && x < x0 + w && y < y0 + h) img.src = `demo-map-${z}.png`; else setTimeout(done, 0, null, el);
+    } else img.src = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
     return el;
-  }});
-  new Patch({maxZoom: 19, minNativeZoom: 14, maxNativeZoom: 16, attribution: CREDIT}).addTo(map);
-} else L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: CREDIT}).addTo(map);
+  }
+});
+const tiles = new Tiles({maxZoom: 19, minNativeZoom: FRAMED ? 14 : 0, maxNativeZoom: FRAMED ? 16 : 19, updateWhenZooming: false, keepBuffer: 3, attribution: CREDIT}).addTo(map);
+tiles.on('tileunload', e => { if (e.tile.img) { e.tile.img.onload = e.tile.img.onerror = null; e.tile.img.src = 'data:,'; } });   // stop loading tiles that left the screen
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => tiles.redraw());
+new MutationObserver(() => tiles.redraw()).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+/* While the map is zooming, Leaflet scales the route together with the streets. Redrawing it then would knock the two apart. */
+let zooming = false;
+map.on('zoomstart', () => { zooming = true; });
+map.on('zoomend moveend', () => { if (!zooming) return; zooming = false; if (trip && trip.st) drawMap(); });
 const icon = (html, z) => ({icon: L.divIcon({className: '', html, iconSize: [0, 0]}), zIndexOffset: z, interactive: false, keyboard: false});
 const pin = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="pin"></div>', iconSize: [28, 28], iconAnchor: [14, 33]}), interactive: false, zIndexOffset: 400});
 const me = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [24, 24], iconAnchor: [12, 12]}), interactive: false, zIndexOffset: 900});
@@ -246,13 +276,19 @@ function look(ll, z, opt) {                            // centre a point in the 
   map.setView(map.unproject(map.project(ll, z).subtract(WIDE.matches ? [204, 0] : [0, 20]), z), z, opt);
 }
 function frame(jump) {
-  if (!trip || !trip.route || !auto) return;
+  if (!trip || !trip.route || !auto || zooming) return;
   const pos = trip.ll, opt = {animate: !jump};
   if (whole) {
     const pts = [pos, ...slice(trip.route, trip.s, trip.route.len)];
     for (const w of trip.st || []) if (w.at != null && w.at < trip.s && trip.s - w.at < 400) pts.push(pointAt(trip.route, w.at).ll);
     const pad = WIDE.matches ? {paddingTopLeft: [456, 96], paddingBottomRight: [64, 64]} : {paddingTopLeft: [36, 104], paddingBottomRight: [36, map.getSize().y > 330 ? 96 : 44]};
-    map.fitBounds(L.latLngBounds(pts), {...pad, maxZoom: 17, ...opt});
+    const b = L.latLngBounds(pts), [l, t] = pad.paddingTopLeft, [rt, bt] = pad.paddingBottomRight, size = map.getSize();
+    if (!jump) {                                       // leave the map still until something is near the edge or it could zoom in usefully
+      const a = map.latLngToContainerPoint(b.getNorthWest()), z = map.latLngToContainerPoint(b.getSouthEast());
+      const inside = a.x > l - 14 && a.y > t - 14 && z.x < size.x - rt + 14 && z.y < size.y - bt + 14;
+      if (inside && Math.min(17, map.getBoundsZoom(b, false, L.point(l + rt, t + bt))) - map.getZoom() < .4) return;
+    }
+    map.fitBounds(b, {...pad, maxZoom: 17, ...opt});
   } else look(pos, 17, opt);
 }
 
@@ -386,7 +422,7 @@ function open(t) {
   trip = {s: 0, off: 0, trail: [], misses: 0, zone: null, ...t};
   Object.assign(trip, (({s, off}) => ({s, off}))(snap(trip.route, trip.ll, 0)));
   $('setup').hidden = true; $('trip').hidden = false; $('top').hidden = false; $('hint').hidden = true; $('demobar').hidden = !t.demo;
-  $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10× speed, arrive' : 'Arrive'} by ${clock(t.deadline)}`;
+  $('where').textContent = t.dest.name; $('aim').textContent = `${t.demo ? 'Demo at 10×, arrive' : 'Arrive'} by ${clock(t.deadline)}`;
   $('sheet').scrollTop = 0; auto = true; whole = true; showView(); peek(false);
   pin.setLatLng(t.dest.ll).addTo(map); me.setLatLng(trip.ll).addTo(map); if (!t.demo) halo.addTo(map);
   walls = MODES[t.mode].paces.map((p, i) => L.marker([0, 0], icon(`<div class="wall" style="--c:${COLORS[i]}"><i></i><span><i class="d"></i>${p[0]}</span></div>`, 500 + i)));
@@ -434,6 +470,20 @@ function mySpeed(now) {
 }
 
 /* ---------- drawing a trip ---------- */
+function drawMap() {
+  const t = trip, r = t.route, st = t.st, n = st.length;
+  me.setLatLng(t.ll); halo.setLatLng(t.ll).setRadius(Math.min(t.acc || 0, 200));
+  casing.setLatLngs(r.pts);
+  const at = st.map(x => x.at == null ? 0 : x.at);                      // barrier places, slowest is furthest along
+  zones[0].setLatLngs(slice(r, at[0], r.len));
+  for (let i = 1; i < n; i++) zones[i].setLatLngs(slice(r, at[i], at[i - 1]));
+  zones[n].setLatLngs(slice(r, 0, at[n - 1]));
+  walls.forEach((w, i) => {
+    if (st[i].at == null || t.done) { w.remove(); return; }
+    const p = pointAt(r, st[i].at); w.setLatLng(p.ll); if (!w._map) w.addTo(map);
+    w.getElement().firstChild.style.setProperty('--r', p.bearing + 'deg');
+  });
+}
 function tick() {
   if (!trip) return;
   const t = trip, r = t.route, m = MODES[t.mode], vals = paceValues(t.mode), now = t.now();
@@ -454,18 +504,7 @@ function tick() {
   $('detail').textContent = t.done ? `${left >= 0 ? 'before' : 'after'} ${by}`
     : zone < n ? m.next[zone] : `behind, arriving at ${clock(now + last.need * 1000)} at best`;
 
-  /* map */
-  me.setLatLng(t.ll); halo.setLatLng(t.ll).setRadius(Math.min(t.acc || 0, 200));
-  casing.setLatLngs(r.pts);
-  const at = st.map(x => x.at == null ? 0 : x.at);                      // barrier places, slowest is furthest along
-  zones[0].setLatLngs(slice(r, at[0], r.len));
-  for (let i = 1; i < n; i++) zones[i].setLatLngs(slice(r, at[i], at[i - 1]));
-  zones[n].setLatLngs(slice(r, 0, at[n - 1]));
-  walls.forEach((w, i) => {
-    if (st[i].at == null || t.done) { w.remove(); return; }
-    const p = pointAt(r, st[i].at); w.setLatLng(p.ll); if (!w._map) w.addTo(map);
-    w.getElement().firstChild.style.setProperty('--r', p.bearing + 'deg');
-  });
+  if (!zooming) drawMap();
 
   /* strip: the same race laid out straight, including barriers still behind your starting point */
   const rem = st[0].remain, span = Math.max(rem * 1.12, Math.min(last.reach * 1.04, rem * 1.9), 1);
@@ -482,7 +521,7 @@ function tick() {
   $('who').hidden = !!t.done;
   $('who').innerHTML = st.map((q, i) => {
     const late = q.slack < 0;
-    return `<div class="who${late ? ' gone' : ''}" style="--c:${COLORS[i]};${i === zone ? `--on:${COLORS[i]}` : ''}"><h3><i class="d"></i>${m.paces[i][0]}</h3><strong>${dur(Math.abs(q.slack))}</strong><small>${late ? 'late' : 'to spare'}</small><small>Arrive ${clock(now + q.need * 1000)}</small></div>`;
+    return `<div class="who${late ? ' gone' : ''}" style="--c:${COLORS[i]};${i === zone ? `--on:${COLORS[i]}` : ''}"><h3><i class="d"></i>${m.paces[i][0]}</h3><strong>${dur(Math.abs(q.slack))}</strong><small>${late ? 'late' : 'to spare'}</small><small>Arrive ${clock(now + q.need * 1000).replace(/\s*[ap]\.?m\.?$/i, '')}</small></div>`;
   }).join('');
 
   $('togo').textContent = dist(togo); $('left').textContent = T > 0 ? dur(T) : '0:00';

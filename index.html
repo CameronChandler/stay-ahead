@@ -120,7 +120,7 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 #top{position:absolute;z-index:1100;inset:12px 12px auto;display:flex;align-items:center;gap:2px;background:var(--bg);border-radius:16px;box-shadow:var(--shadow);padding:5px}
 #top div{flex:1;line-height:1.25;overflow:hidden}
 #top b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#top small{font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+#top small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
 #ctl{position:absolute;z-index:1100;right:12px;bottom:46px;display:flex;gap:8px}
 #ctl button{background:var(--bg);box-shadow:var(--shadow);border-radius:22px;font-size:14px}
 #view{display:flex;align-items:center;gap:8px;padding:0 16px 0 13px}
@@ -129,9 +129,6 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 
 /* map drawing */
 .leaflet-container{font:inherit}
-.leaflet-tile-pane{filter:grayscale(.72) contrast(.86) brightness(1.08)}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.9) contrast(.86)}}
-:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.9) contrast(.86)}
 .leaflet-bottom{bottom:20px}
 .leaflet-container .leaflet-control-attribution{font-size:11px;background:color-mix(in srgb,var(--bg) 78%,transparent);color:var(--soft);padding:1px 8px;border-radius:8px 0 0 0}
 .leaflet-container .leaflet-control-attribution a{color:inherit}
@@ -227,6 +224,6 @@ dt{font-size:13px;color:var(--soft)}dd{font-size:17px;font-weight:600;font-varia
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="demo-route.js"></script>
-<script src="dawdle.js?v=3"></script>
+<script src="dawdle.js?v=4"></script>
 </body>
 </html>
